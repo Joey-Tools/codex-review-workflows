@@ -948,7 +948,7 @@ class NoChildProfileUnitTests(unittest.TestCase):
             (28, 0, 0),
         )
 
-    def test_hosted_runtime_selector_matches_exact_pins_and_supported_range(
+    def test_hosted_runtime_selector_requires_an_exact_reviewed_match(
         self,
     ) -> None:
         from tests.run_hosted_no_child_fail_closed import (
