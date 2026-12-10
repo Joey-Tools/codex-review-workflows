@@ -32,9 +32,9 @@ Resolve path-scoped guidance before launch. A sparse tree is not an authorizatio
 to omit necessary review coverage or inspect live source.
 
 ```text
-python3 <trusted-skill>/scripts/review_runtime/routine_review.py prepare --source <source> --worktree <new-workspace> --base <base> --head <head> --paths-json <tracked-path-array.json> --record <workspace.json>
-python3 <trusted-skill>/scripts/review_runtime/routine_review.py config --codex <codex-executable> --neutral-root <outside-candidate-root> --record <config.json>
-python3 <trusted-skill>/scripts/review_runtime/routine_review.py run --workspace-record <workspace.json> --config-record <config.json> --output <new-output-directory> --prompt-file <parent-prompt.txt>
+python3 -B <trusted-skill>/scripts/review_runtime/routine_review.py prepare --source <source> --worktree <new-workspace> --base <base> --head <head> --paths-json <tracked-path-array.json> --record <workspace.json>
+python3 -B <trusted-skill>/scripts/review_runtime/routine_review.py config --codex <codex-executable> --neutral-root <outside-candidate-root> --record <config.json>
+python3 -B <trusted-skill>/scripts/review_runtime/routine_review.py run --workspace-record <workspace.json> --config-record <config.json> --output <new-output-directory> --prompt-file <parent-prompt.txt>
 ```
 
 `config` reads effective settings without creating a model thread, disables
@@ -82,8 +82,8 @@ Pass a parent-owned JSON record with `base_sha`, `source_head_sha`, `paths`
 (present final files), and `deleted_paths` to the trusted helper:
 
 ```text
-python3 <trusted-skill>/scripts/review_runtime/routine_review.py snapshot --source <source-checkout> --output <new-task-packet> < snapshot-input.json
-python3 <trusted-skill>/scripts/review_runtime/routine_review.py validate-snapshot --output <task-packet> --snapshot-id <saved-parent-snapshot-id>
+python3 -B <trusted-skill>/scripts/review_runtime/routine_review.py snapshot --source <source-checkout> --output <new-task-packet> < snapshot-input.json
+python3 -B <trusted-skill>/scripts/review_runtime/routine_review.py validate-snapshot --output <task-packet> --snapshot-id <saved-parent-snapshot-id>
 ```
 
 The helper only reads explicitly listed regular files and verifies selected
@@ -197,8 +197,8 @@ separate decisions.
 Use the stdlib helper on a parent-owned observation record:
 
 ```text
-python3 <trusted-skill>/scripts/review_runtime/routine_review.py classify < assessment.json
-python3 <trusted-skill>/scripts/review_runtime/routine_review.py revalidate < unit.json
+python3 -B <trusted-skill>/scripts/review_runtime/routine_review.py classify < assessment.json
+python3 -B <trusted-skill>/scripts/review_runtime/routine_review.py revalidate < unit.json
 ```
 
 The classify input has full base_sha/head_sha; code_outcome

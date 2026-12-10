@@ -6,9 +6,17 @@ PR-ready verdict and does not acquire GitHub evidence or authorize mutations.
 
 from __future__ import annotations
 
+import sys
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+elif not sys.dont_write_bytecode:
+    raise RuntimeError(
+        "readiness_plan requires bytecode to be disabled before import"
+    )
+
 import argparse
 import json
-import sys
 from collections.abc import Mapping
 from typing import Any
 

@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import sys
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+elif not sys.dont_write_bytecode:
+    raise RuntimeError(
+        "review_result requires bytecode to be disabled before import"
+    )
+
 import argparse
 import json
 import re
-import sys
 from dataclasses import dataclass
 from typing import Literal, Sequence
 

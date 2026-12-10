@@ -6,6 +6,15 @@ Preparation and startup do not grant consent or supply review acceptance.
 
 from __future__ import annotations
 
+import sys
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+elif not sys.dont_write_bytecode:
+    raise RuntimeError(
+        "routine_review requires bytecode to be disabled before import"
+    )
+
 import argparse
 from contextlib import ExitStack
 import errno
@@ -18,7 +27,6 @@ import shutil
 import subprocess
 import time
 import stat
-import sys
 from pathlib import Path, PurePosixPath
 from typing import Any, Sequence
 

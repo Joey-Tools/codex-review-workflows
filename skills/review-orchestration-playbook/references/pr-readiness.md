@@ -139,7 +139,7 @@ names, kinds, repeated keys, or missing values fail closed. Evidence dependencie
 classified by the readiness owner from producer semantics, not self-declared
 by the evidence subject; missing or ambiguous classification blocks reuse.
 Invoke it with parent-owned evidence classification, for
-example `python skills/review-orchestration-playbook/scripts/readiness_plan.py
+example `python3 -B skills/review-orchestration-playbook/scripts/readiness_plan.py
 --input <readiness-plan.json>`. The output is a revalidation, merge-profile,
 and queue-enrollment action plan only. The evidence array contains positive,
 pass, or clean artifacts only; negative findings and unresolved conversations
