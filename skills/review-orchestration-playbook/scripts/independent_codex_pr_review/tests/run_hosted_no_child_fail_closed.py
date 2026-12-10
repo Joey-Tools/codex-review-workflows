@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import sys
 
@@ -10,11 +11,16 @@ from review_supervisor import no_child_profile as profile
 
 from .support import owned_temporary_directory
 from .test_no_child_profile import (
+    GITHUB_HOSTED_RUNTIME_MAX_MACOS,
+    GITHUB_HOSTED_RUNTIME_MIN_MACOS,
     GITHUB_HOSTED_RUNTIME_PINS,
 )
 
 RUNNER_ENVIRONMENT_ENV = "CODEX_REVIEW_RUNNER_ENVIRONMENT"
 RUNNER_ARCH_ENV = "CODEX_REVIEW_RUNNER_ARCH"
+_VERSION_PART_RE = re.compile(r"^(?:0|[1-9][0-9]*)$")
+_MACOS_BUILD_RE = re.compile(r"^[0-9]{2}[A-Z][0-9]+[a-z]?$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 PROBE_ACTIONS = (
     "baseline",
     "fork",
@@ -28,8 +34,29 @@ PROBE_ACTIONS = (
 CREATION_ACTIONS = ("fork", "posix_spawn", "popen", "double_fork")
 
 
+def _parse_version_tuple(
+    value: str | None,
+    *,
+    min_parts: int = 1,
+    max_parts: int = 3,
+) -> tuple[int, int, int] | None:
+    if not isinstance(value, str) or not value:
+        return None
+    parts = value.split(".")
+    if not (min_parts <= len(parts) <= max_parts):
+        return None
+    if any(_VERSION_PART_RE.fullmatch(part) is None for part in parts):
+        return None
+    numbers = [int(part) for part in parts]
+    while len(numbers) < 3:
+        numbers.append(0)
+    return (numbers[0], numbers[1], numbers[2])
+
+
 def _select_hosted_runtime_profile(
     runtime: profile.RuntimeFingerprint,
+    *,
+    sandbox_exec_sha256: str | None = None,
 ) -> tuple[str, profile.RuntimePin] | None:
     matches = [
         (name, pin)
@@ -41,7 +68,43 @@ def _select_hosted_runtime_profile(
             and runtime.python_version[:2] == (pin.python_major, pin.python_minor)
         )
     ]
-    return matches[0] if len(matches) == 1 else None
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        return None
+
+    product = _parse_version_tuple(runtime.macos_product_version)
+    darwin = _parse_version_tuple(runtime.darwin_release, min_parts=3, max_parts=3)
+    build = runtime.macos_build_version
+    if (
+        product is None
+        or darwin is None
+        or not isinstance(build, str)
+        or _MACOS_BUILD_RE.fullmatch(build) is None
+        or not (
+            GITHUB_HOSTED_RUNTIME_MIN_MACOS <= product <= GITHUB_HOSTED_RUNTIME_MAX_MACOS
+        )
+        or darwin[0] != product[0] - 1
+        or runtime.python_version[:2] != (3, 13)
+        or not isinstance(sandbox_exec_sha256, str)
+        or _SHA256_HEX_RE.fullmatch(sandbox_exec_sha256) is None
+    ):
+        return None
+
+    assert runtime.macos_product_version is not None
+    assert runtime.darwin_release is not None
+    ranged_pin = profile.RuntimePin(
+        macos_product_version=runtime.macos_product_version,
+        macos_build_version=build,
+        darwin_release=runtime.darwin_release,
+        sandbox_exec_sha256=sandbox_exec_sha256,
+    )
+    if ranged_pin == profile.PINNED_RUNTIME:
+        return None
+    return (
+        f"github-macos-arm64-{runtime.macos_product_version}-{build}",
+        ranged_pin,
+    )
 
 
 def _expected_hosted_fail_closed_blockers(
@@ -215,10 +278,24 @@ def main() -> int:
         print("hosted no-child probe requires an actual arm64 process", file=sys.stderr)
         return 2
     observed_runtime = profile._runtime_fingerprint()
-    selected = _select_hosted_runtime_profile(observed_runtime)
+    try:
+        sandbox_exec_sha256 = profile._authenticate_root_protected_executable(
+            profile.SANDBOX_EXEC
+        ).executable.sha256
+    except profile.ExecutableAuthenticationError as error:
+        print(
+            f"GitHub hosted no-child sandbox-exec authentication failed: {error}",
+            file=sys.stderr,
+        )
+        return 2
+    selected = _select_hosted_runtime_profile(
+        observed_runtime,
+        sandbox_exec_sha256=sandbox_exec_sha256,
+    )
     if selected is None:
         print(
-            "GitHub hosted no-child runtime is not in the reviewed profile catalog: "
+            "GitHub hosted no-child runtime is not in the reviewed profile catalog "
+            "or supported range (>=26.7.3, <=28): "
             f"product={observed_runtime.macos_product_version!r} "
             f"build={observed_runtime.macos_build_version!r} "
             f"darwin={observed_runtime.darwin_release!r} "

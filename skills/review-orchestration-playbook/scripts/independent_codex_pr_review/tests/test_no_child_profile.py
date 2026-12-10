@@ -38,6 +38,8 @@ from tests.support import owned_temporary_directory
 
 
 REQUIRE_LIVE_NO_CHILD_PROFILE_ENV = "CODEX_REVIEW_REQUIRE_LIVE_NO_CHILD_PROFILE"
+GITHUB_HOSTED_RUNTIME_MIN_MACOS = (26, 7, 3)
+GITHUB_HOSTED_RUNTIME_MAX_MACOS = (28, 0, 0)
 GITHUB_HOSTED_LEGACY_RUNTIME_PROFILE = "github-macos-26-arm64-26.4-25E246"
 GITHUB_HOSTED_LEGACY_RUNTIME_PIN = profile.RuntimePin(
     macos_product_version="26.4",
@@ -937,12 +939,26 @@ class NoChildProfileUnitTests(unittest.TestCase):
         )
         self.assertNotEqual(updated, profile.PINNED_RUNTIME)
 
-    def test_hosted_runtime_selector_requires_an_exact_reviewed_match(self) -> None:
+        self.assertEqual(
+            GITHUB_HOSTED_RUNTIME_MIN_MACOS,
+            (26, 7, 3),
+        )
+        self.assertEqual(
+            GITHUB_HOSTED_RUNTIME_MAX_MACOS,
+            (28, 0, 0),
+        )
+
+    def test_hosted_runtime_selector_matches_exact_pins_and_supported_range(
+        self,
+    ) -> None:
         from tests.run_hosted_no_child_fail_closed import (
             _select_hosted_runtime_profile,
         )
 
-        cases = (
+        valid_digest = (
+            "449b1b7456d11ca74b653edf1785c7a912393ae7192fb99cca5806943f75d872"
+        )
+        exact_cases = (
             (
                 "github-macos-26-arm64-26.4-25E246",
                 "26.4",
@@ -964,7 +980,6 @@ class NoChildProfileUnitTests(unittest.TestCase):
                 "25.6.0",
                 (3, 13, 0),
             ),
-            (None, "26.6", "25G100", "25.6.0", (3, 13, 0)),
             (
                 "github-macos-26-arm64-26.7.2-25G332",
                 "26.7.2",
@@ -972,13 +987,10 @@ class NoChildProfileUnitTests(unittest.TestCase):
                 "25.6.0",
                 (3, 13, 17),
             ),
-            (None, "26.7.2", "25G333", "25.6.0", (3, 13, 17)),
-            (None, "26.7.2", "25G332", "25.7.0", (3, 13, 17)),
-            (None, "26.7.2", "25G332", "25.6.0", (3, 14, 0)),
-            (None, "26.5.2", "25F84", "25.5.0", (3, 14, 0)),
         )
-        for expected_name, product, build, darwin, python_version in cases:
+        for expected_name, product, build, darwin, python_version in exact_cases:
             with self.subTest(
+                case="exact",
                 product=product,
                 build=build,
                 darwin=darwin,
@@ -995,16 +1007,102 @@ class NoChildProfileUnitTests(unittest.TestCase):
                     effective_uid=501,
                 )
                 selected = _select_hosted_runtime_profile(runtime)
-                if expected_name is None:
-                    self.assertIsNone(selected)
-                else:
-                    self.assertIsNotNone(selected)
-                    assert selected is not None
-                    self.assertEqual(selected[0], expected_name)
-                    self.assertEqual(
-                        selected[1],
-                        GITHUB_HOSTED_RUNTIME_PINS[expected_name],
+                self.assertIsNotNone(selected)
+                assert selected is not None
+                self.assertEqual(selected[0], expected_name)
+                self.assertEqual(
+                    selected[1],
+                    GITHUB_HOSTED_RUNTIME_PINS[expected_name],
+                )
+
+        range_cases = (
+            ("26.7.3", "25G342", "25.6.0", (3, 13, 17)),
+            ("26.8.1", "25H10", "25.7.0", (3, 13, 17)),
+            ("27.0", "26A100", "26.0.0", (3, 13, 17)),
+            ("27.5.2", "26F50a", "26.5.0", (3, 13, 17)),
+            ("28", "27A1", "27.0.0", (3, 13, 17)),
+            ("28.0", "27A1", "27.0.0", (3, 13, 17)),
+            ("28.0.0", "27A1", "27.0.0", (3, 13, 17)),
+        )
+        for product, build, darwin, python_version in range_cases:
+            with self.subTest(
+                case="range",
+                product=product,
+                build=build,
+                darwin=darwin,
+            ):
+                runtime = profile.RuntimeFingerprint(
+                    platform="darwin",
+                    system="Darwin",
+                    macos_product_version=product,
+                    macos_build_version=build,
+                    darwin_release=darwin,
+                    python_version=python_version,
+                    python_executable="/synthetic/python3.13",
+                    effective_uid=501,
+                )
+                selected = _select_hosted_runtime_profile(
+                    runtime,
+                    sandbox_exec_sha256=valid_digest,
+                )
+                self.assertIsNotNone(selected)
+                assert selected is not None
+                self.assertEqual(
+                    selected[0],
+                    f"github-macos-arm64-{product}-{build}",
+                )
+                self.assertEqual(
+                    selected[1],
+                    profile.RuntimePin(
+                        macos_product_version=product,
+                        macos_build_version=build,
+                        darwin_release=darwin,
+                        sandbox_exec_sha256=valid_digest,
+                    ),
+                )
+                self.assertNotEqual(selected[1], profile.PINNED_RUNTIME)
+
+        rejected_cases = (
+            ("26.6", "25G100", "25.6.0", (3, 13, 0), valid_digest),
+            ("26.7.2", "25G333", "25.6.0", (3, 13, 17), valid_digest),
+            ("26.7.2", "25G332", "25.7.0", (3, 13, 17), valid_digest),
+            ("26.7.2", "25G332", "25.6.0", (3, 14, 0), valid_digest),
+            ("26.5.2", "25F84", "25.5.0", (3, 14, 0), valid_digest),
+            ("26.7.3", "25G342", "25.6.0", (3, 13, 17), None),
+            ("26.7.3", "25G342", "25.6.0", (3, 13, 17), "not-a-sha256"),
+            ("26.7.3", "25G342", "26.0.0", (3, 13, 17), valid_digest),
+            ("26.7.3", "invalid", "25.6.0", (3, 13, 17), valid_digest),
+            ("26.7.3", "25G342", "25.6.0", (3, 14, 0), valid_digest),
+            ("28.0.1", "27A2", "27.0.0", (3, 13, 17), valid_digest),
+            ("28.1", "27B1", "27.1.0", (3, 13, 17), valid_digest),
+            ("29.0", "28A1", "28.0.0", (3, 13, 17), valid_digest),
+            ("026.7.3", "25G342", "25.6.0", (3, 13, 17), valid_digest),
+        )
+        for product, build, darwin, python_version, digest in rejected_cases:
+            with self.subTest(
+                case="rejected",
+                product=product,
+                build=build,
+                darwin=darwin,
+                python_version=python_version,
+                digest=digest,
+            ):
+                runtime = profile.RuntimeFingerprint(
+                    platform="darwin",
+                    system="Darwin",
+                    macos_product_version=product,
+                    macos_build_version=build,
+                    darwin_release=darwin,
+                    python_version=python_version,
+                    python_executable="/synthetic/python3.13",
+                    effective_uid=501,
+                )
+                self.assertIsNone(
+                    _select_hosted_runtime_profile(
+                        runtime,
+                        sandbox_exec_sha256=digest,
                     )
+                )
 
     def test_custom_runtime_pin_evidence_is_not_production_capable(self) -> None:
         evidence = profile.CompatibilityEvidence(
