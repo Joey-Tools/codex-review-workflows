@@ -2027,7 +2027,7 @@ class RepositoryContractTest(unittest.TestCase):
             environment.pop("PYTHONDONTWRITEBYTECODE", None)
             environment.pop("PYTHONPYCACHEPREFIX", None)
             environment.pop("PYTHONPATH", None)
-            entrypoints = {
+            shebang_entrypoints = {
                 copied_scripts / "isolated_review": 0,
                 copied_scripts / "named_claude_preflight": 2,
                 copied_scripts / "validate_claude_stream.py": 3,
@@ -2037,8 +2037,14 @@ class RepositoryContractTest(unittest.TestCase):
                 for path in copied_scripts.rglob("*")
                 if path.is_file() and _has_python_shebang(path)
             }
-            self.assertEqual(discovered, set(entrypoints))
-            for entrypoint, expected in entrypoints.items():
+            self.assertEqual(discovered, set(shebang_entrypoints))
+            cli_entrypoints = {
+                **shebang_entrypoints,
+                copied_scripts / "readiness_plan.py": 0,
+                copied_scripts / "review_runtime" / "routine_review.py": 0,
+                copied_scripts / "review_runtime" / "review_result.py": 0,
+            }
+            for entrypoint, expected in cli_entrypoints.items():
                 completed = subprocess.run(
                     (sys.executable, str(entrypoint), "--help"),
                     cwd=copied_skill,
@@ -2056,6 +2062,66 @@ class RepositoryContractTest(unittest.TestCase):
                     if path.name == "__pycache__" or path.suffix in {".pyc", ".pyo"}
                 ]
                 self.assertEqual(bytecode, [])
+
+    def test_bare_standalone_helper_imports_and_reference_commands_disable_bytecode(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(prefix="review-bare-helper-") as temporary:
+            copied_skill = pathlib.Path(temporary) / "review-orchestration-playbook"
+            shutil.copytree(
+                SKILL_ROOT,
+                copied_skill,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
+            )
+            copied_scripts = copied_skill / "scripts"
+            environment = os.environ.copy()
+            environment.pop("PYTHONDONTWRITEBYTECODE", None)
+            environment.pop("PYTHONPYCACHEPREFIX", None)
+            environment.pop("PYTHONPATH", None)
+            helpers = {
+                "readiness_plan": copied_scripts,
+                "routine_review": copied_scripts / "review_runtime",
+                "review_result": copied_scripts / "review_runtime",
+            }
+            for module_name, import_root in helpers.items():
+                probe = (
+                    f"import sys;sys.path.insert(0,{str(import_root)!r});"
+                    f"import {module_name}"
+                )
+                completed = subprocess.run(
+                    (sys.executable, "-c", probe),
+                    cwd=copied_skill,
+                    env=environment,
+                    check=False,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertIn(
+                    f"{module_name} requires bytecode to be disabled",
+                    completed.stderr,
+                )
+
+        routine_doc = _read("references/routine-local-review.md")
+        self.assertNotRegex(
+            routine_doc,
+            r"python3?\s+(?!-B\b)\S*routine_review\.py",
+        )
+        self.assertIn(
+            "python3 -B <trusted-skill>/scripts/review_runtime/routine_review.py",
+            routine_doc,
+        )
+        readiness_doc = _read("references/pr-readiness.md")
+        self.assertNotRegex(
+            readiness_doc,
+            r"python3?\s+(?!-B\b)\S*readiness_plan\.py",
+        )
+        self.assertIn(
+            "python3 -B skills/review-orchestration-playbook/scripts/readiness_plan.py",
+            readiness_doc,
+        )
 
     def test_bare_package_imports_fail_before_writing_usable_bytecode(self) -> None:
         with tempfile.TemporaryDirectory(prefix="review-bare-import-") as temporary:

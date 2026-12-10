@@ -140,6 +140,7 @@ class ReviewResultDispositionTest(unittest.TestCase):
         completed = subprocess.run(
             (
                 sys.executable,
+                "-B",
                 str(SCRIPTS / "review_runtime/review_result.py"),
                 "--content-assessment",
                 "summary-only",
@@ -160,6 +161,7 @@ class ReviewResultDispositionTest(unittest.TestCase):
         completed = subprocess.run(
             (
                 sys.executable,
+                "-B",
                 str(SCRIPTS / "review_runtime/review_result.py"),
                 "--content-assessment",
                 "undetermined",
@@ -512,13 +514,13 @@ class RoutineSnapshotTest(unittest.TestCase):
     def test_real_cli_captures_and_validates_selected_scope(self) -> None:
         script = SCRIPTS / "review_runtime/routine_review.py"
         captured = subprocess.run(
-            [sys.executable, str(script), "snapshot", "--source", str(self.source), "--output", str(self.output)],
+            [sys.executable, "-B", str(script), "snapshot", "--source", str(self.source), "--output", str(self.output)],
             input=json.dumps(self.record), capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(captured.returncode, 0, captured.stderr)
         receipt = json.loads(captured.stdout)
         validated = subprocess.run(
-            [sys.executable, str(script), "validate-snapshot", "--output", str(self.output),
+            [sys.executable, "-B", str(script), "validate-snapshot", "--output", str(self.output),
              "--snapshot-id", receipt["snapshot_id"]],
             capture_output=True, text=True, timeout=10,
         )
