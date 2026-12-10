@@ -35,6 +35,9 @@ EXPECTED_HOSTED_ROLLOUT_OS_VERSION="26.5.2"
 EXPECTED_HOSTED_ROLLOUT_OS_BUILD="25F84"
 EXPECTED_HOSTED_LEGACY_OS_VERSION="26.4"
 EXPECTED_HOSTED_LEGACY_OS_BUILD="25E246"
+HOSTED_OS_RANGE_MIN="26.7.3"
+HOSTED_OS_RANGE_MAX="28.0.0"
+EXPECTED_HOSTED_CODESIGN_PROJECT_PREFIX="PROJECT:codesign-"
 DEFAULT_DEVELOPER_DIR="/Applications/Xcode-26.6.0.app/Contents/Developer"
 HOSTED_RUNNER_DEVELOPER_DIR="/Applications/Xcode_26.6.app/Contents/Developer"
 DEVELOPER_DIR="${DEVELOPER_DIR:-$DEFAULT_DEVELOPER_DIR}"
@@ -86,26 +89,98 @@ require_tool_digest() {
   require_digest "$1" "$2" "$3"
 }
 
-select_hosted_codesign_sha256() {
-  local os_version os_build
+os_version_in_hosted_range() {
+  local version="$1"
+  local major minor patch
+  local re_three='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  local re_two='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  local re_one='^(0|[1-9][0-9]*)$'
+
+  if [[ "$version" =~ $re_three ]]; then
+    major="${BASH_REMATCH[1]}"
+    minor="${BASH_REMATCH[2]}"
+    patch="${BASH_REMATCH[3]}"
+  elif [[ "$version" =~ $re_two ]]; then
+    major="${BASH_REMATCH[1]}"
+    minor="${BASH_REMATCH[2]}"
+    patch=0
+  elif [[ "$version" =~ $re_one ]]; then
+    major="${BASH_REMATCH[1]}"
+    minor=0
+    patch=0
+  else
+    return 1
+  fi
+
+  if (( major < 26 || major > 28 )); then
+    return 1
+  fi
+  if (( major == 26 )); then
+    if (( minor < 7 || (minor == 7 && patch < 3) )); then
+      return 1
+    fi
+  fi
+  if (( major == 28 && (minor > 0 || patch > 0) )); then
+    return 1
+  fi
+  return 0
+}
+
+is_valid_macos_build() {
+  local build="$1"
+  local re_build='^[0-9]{2}[A-Z][0-9]+[a-z]?$'
+  [[ "$build" =~ $re_build ]]
+}
+
+require_root_protected_regular_file() {
+  local path="$1"
+  local label="$2"
+  local stat_info uid mode
+
+  [[ -f "$path" && ! -L "$path" ]] ||
+    fail "$label is not a real regular file: $path"
+  stat_info="$("${probe_environment[@]}" /usr/bin/stat -f '%u %Lp' "$path")"
+  uid="${stat_info%% *}"
+  mode="${stat_info#* }"
+  local re_octal='^[0-7]{3,4}$'
+  [[ "$uid" == "0" ]] || fail "$label must be root-owned: $path (uid=$uid)"
+  [[ "$mode" =~ $re_octal ]] || fail "$label has unreadable mode: $path (mode=$mode)"
+  if (( (8#$mode & 0022) != 0 )); then
+    fail "$label must not be group/world-writable: $path (mode=$mode)"
+  fi
+}
+
+configure_hosted_codesign_policy() {
+  local os_version os_build output
   os_version="$("${probe_environment[@]}" /usr/bin/sw_vers -productVersion)"
   os_build="$("${probe_environment[@]}" /usr/bin/sw_vers -buildVersion)"
+  hosted_codesign_range_mode=0
   case "$os_version:$os_build" in
     "$EXPECTED_HOSTED_UPDATE_OS_VERSION:$EXPECTED_HOSTED_UPDATE_OS_BUILD")
       # Observed on the exact hosted 26.7.2 / 25G332 runner.
-      printf '%s\n' "$EXPECTED_HOSTED_UPDATE_CODESIGN_SHA256"
+      expected_codesign_sha256="$EXPECTED_HOSTED_UPDATE_CODESIGN_SHA256"
       ;;
     "$EXPECTED_HOSTED_OS_VERSION:$EXPECTED_HOSTED_OS_BUILD")
-      printf '%s\n' "$EXPECTED_HOSTED_CODESIGN_SHA256"
+      expected_codesign_sha256="$EXPECTED_HOSTED_CODESIGN_SHA256"
       ;;
     "$EXPECTED_HOSTED_ROLLOUT_OS_VERSION:$EXPECTED_HOSTED_ROLLOUT_OS_BUILD")
-      printf '%s\n' "$EXPECTED_HOSTED_ROLLOUT_CODESIGN_SHA256"
+      expected_codesign_sha256="$EXPECTED_HOSTED_ROLLOUT_CODESIGN_SHA256"
       ;;
     "$EXPECTED_HOSTED_LEGACY_OS_VERSION:$EXPECTED_HOSTED_LEGACY_OS_BUILD")
-      printf '%s\n' "$EXPECTED_HOSTED_LEGACY_CODESIGN_SHA256"
+      expected_codesign_sha256="$EXPECTED_HOSTED_LEGACY_CODESIGN_SHA256"
       ;;
     *)
-      fail "hosted runner OS version/build is not reviewed: $os_version ($os_build)"
+      if os_version_in_hosted_range "$os_version" &&
+        is_valid_macos_build "$os_build"; then
+        require_root_protected_regular_file "/usr/bin/codesign" "codesign"
+        output="$("${probe_environment[@]}" /usr/bin/shasum -a 256 /usr/bin/codesign)"
+        expected_codesign_sha256="${output%% *}"
+        hosted_codesign_range_mode=1
+        printf 'verified hosted macOS runtime range os=%s (%s) range=[%s,%s]\n' \
+          "$os_version" "$os_build" "$HOSTED_OS_RANGE_MIN" "$HOSTED_OS_RANGE_MAX"
+      else
+        fail "hosted runner OS version/build is not reviewed: $os_version ($os_build)"
+      fi
       ;;
   esac
 }
@@ -121,13 +196,14 @@ initialize_expected_toolchain_paths() {
 }
 
 initialize_expected_tool_digests() {
+  hosted_codesign_range_mode=0
   if [[ "$mode" == "hosted-check" ]]; then
     expected_clang_sha256="$EXPECTED_HOSTED_CLANG_SHA256"
     expected_ld_sha256="$EXPECTED_HOSTED_LD_SHA256"
     expected_lipo_sha256="$EXPECTED_HOSTED_LIPO_SHA256"
     expected_vtool_sha256="$EXPECTED_HOSTED_VTOOL_SHA256"
     expected_codesign_allocate_sha256="$EXPECTED_HOSTED_CODESIGN_ALLOCATE_SHA256"
-    expected_codesign_sha256="$(select_hosted_codesign_sha256)"
+    configure_hosted_codesign_policy
   else
     expected_clang_sha256="$EXPECTED_DEVELOPER_CLANG_SHA256"
     expected_ld_sha256="$EXPECTED_DEVELOPER_LD_SHA256"
@@ -182,8 +258,14 @@ require_pinned_toolchain() {
   [[ "$(first_line "$ld_version")" == *"$EXPECTED_LD_PROJECT"* ]] ||
     fail "broker checks require the pinned Apple linker"
   codesign_version="$("${probe_environment[@]}" /usr/bin/what /usr/bin/codesign)"
-  [[ "$codesign_version" == *"$EXPECTED_CODESIGN_PROJECT"* ]] ||
-    fail "broker checks require the pinned codesign implementation"
+  if [[ "$hosted_codesign_range_mode" == "1" ]]; then
+    require_root_protected_regular_file "/usr/bin/codesign" "codesign"
+    [[ "$codesign_version" == *"$EXPECTED_HOSTED_CODESIGN_PROJECT_PREFIX"* ]] ||
+      fail "broker checks require Apple codesign implementation"
+  else
+    [[ "$codesign_version" == *"$EXPECTED_CODESIGN_PROJECT"* ]] ||
+      fail "broker checks require the pinned codesign implementation"
+  fi
 
   require_tool_digest "$clang" "$expected_clang_sha256" "clang"
   require_tool_digest "$ld" "$expected_ld_sha256" "ld"

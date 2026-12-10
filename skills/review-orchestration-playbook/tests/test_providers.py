@@ -3825,6 +3825,54 @@ class ProviderPolicyTest(unittest.TestCase):
                     )
                     self.assertFalse(output.exists())
 
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS")
+    def test_claude_keychain_broker_build_script_hosted_os_range_bounds(
+        self,
+    ) -> None:
+        script_text = (SCRIPTS / "build_claude_keychain_broker_macos.sh").read_text(
+            encoding="utf-8"
+        )
+        marker = "require_root_protected_regular_file()"
+        helper_block = script_text.split("os_version_in_hosted_range() {", 1)[1].split(
+            marker, 1
+        )[0]
+        functions = "os_version_in_hosted_range() {" + helper_block
+        cases = (
+            ("26.7.2", "25G332", False),
+            ("26.7.3", "25G342", True),
+            ("26.8", "25H10", True),
+            ("27.0", "26A100", True),
+            ("27.9.4", "26J99a", True),
+            ("28", "27A1", True),
+            ("28.0", "27A1", True),
+            ("28.0.0", "27A1", True),
+            ("28.0.1", "27A2", False),
+            ("28.1", "27B1", False),
+            ("29.0", "28A1", False),
+            ("026.7.3", "25G342", False),
+            ("26.7.3", "bad-build", False),
+        )
+        for version, build, expected in cases:
+            with self.subTest(version=version, build=build):
+                probe = (
+                    "set -euo pipefail\n"
+                    f"{functions}\n"
+                    'if os_version_in_hosted_range "$1" && is_valid_macos_build "$2"; '
+                    "then exit 0; else exit 1; fi\n"
+                )
+                completed = subprocess.run(
+                    ("/bin/bash", "-c", probe, "probe", version, build),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    timeout=5,
+                )
+                self.assertEqual(
+                    completed.returncode == 0,
+                    expected,
+                    completed.stderr.decode("utf-8", errors="replace"),
+                )
+
     def test_claude_macos_descriptor_path_requires_absolute_kernel_path(
         self,
     ) -> None:
